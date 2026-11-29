@@ -69,7 +69,6 @@ enum class Symbol {
   A_CNegate,
   A_CLit,
   A_CRange,
-  A_CHyphen,
 
   A_Reject,
 
@@ -206,9 +205,9 @@ consteval auto productionsVector() {
       CNeg >>= A_CLit + (CAny | T_RSquare) + CPostChar | CEsc,
 
       CPostChar >>= A_CLit + CNoHyphen + CPostChar | CEsc | epsilon,
-      CPostChar >>= T_Hyphen + CPostHyphen,
+      CPostChar >>= A_CLit + T_Hyphen + CPostHyphen,
 
-      CPostHyphen >>= A_CRange + CAny + CPostRange | A_CHyphen,
+      CPostHyphen >>= A_CRange + CAny + CPostRange | epsilon,
       CPostHyphen >>= T_Esc + A_CRange + Any + CPostRange,
 
       CPostRange >>= A_CLit + CAny + CPostChar | epsilon,

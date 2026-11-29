@@ -181,10 +181,6 @@ template <char c, bool p, char... cs, typename... Ras, typename... Rbs> struct N
   using type = Nodes<CharacterClass<p, Chars<c, cs...>, Ras...>, Rbs...>;
 };
 
-template <char c, bool p, char... cs, typename... Ras, typename... Rbs> struct NextNodes<A_CHyphen, c, Nodes<CharacterClass<p, Chars<cs...>, Ras...>, Rbs...>> {
-  using type = Nodes<CharacterClass<p, Chars<'-', cs...>, Ras...>, Rbs...>;
-};
-
 template <Symbol a, typename P, typename S, typename N> struct DoAction {
   using type = State<P, S, next_nodes_t<a, P::current_char_v, N>>;
 };
@@ -195,7 +191,7 @@ template <typename P, typename S, typename... Rs> struct DoAction<A_Capture, P, 
 
 template <typename P, typename S, bool p, char d, char... cs, typename... Ras, typename... Rbs>
   requires(d <= P::current_char_v)
-struct DoAction<A_CRange, P, S, Nodes<CharacterClass<p, Chars<d, cs...>, Ras...>, Rbs...>> {
+struct DoAction<A_CRange, P, S, Nodes<CharacterClass<p, Chars<'-', d, cs...>, Ras...>, Rbs...>> {
   using type = State<P, S, Nodes<CharacterClass<p, Chars<cs...>, Range<d, P::current_char_v>, Ras...>, Rbs...>>;
 };
 
