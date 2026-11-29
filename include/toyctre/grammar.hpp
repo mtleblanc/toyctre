@@ -5,6 +5,7 @@
 #include <bitset>
 #include <cstddef>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -24,7 +25,7 @@ enum class Symbol {
   CPos,
   CNeg,
   CPostChar,
-  CPostHpyen,
+  CPostHyphen,
   CPostRange,
   CEsc,
 
@@ -118,13 +119,34 @@ struct Production {
   consteval Production(Symbol head, std::vector<Symbol> body) : head{head}, body{std::move(body)} {}
 };
 
-consteval std::vector<Symbol> operator+(Symbol l, Symbol r) { return {l, r}; };
-consteval std::vector<Symbol> operator+(std::vector<Symbol> l, Symbol r) {
-  l.push_back(r);
+struct BodyList {
+  std::vector<std::vector<Symbol>> bodies{};
+
+  consteval BodyList(Symbol s) : bodies{{s}} {}
+  consteval BodyList(std::vector<std::vector<Symbol>> bodies) : bodies{std::move(bodies)} {};
+  consteval static BodyList epsilon() { return BodyList{{{}}}; }
+};
+
+consteval auto operator+(BodyList l, BodyList r) {
+  l.bodies = std::views::cartesian_product(l.bodies, r.bodies) | std::views::transform([](const auto &lr) {
+               const auto &[l, r] = lr;
+               auto ret = l;
+               ret.insert(ret.end(), r.begin(), r.end());
+               return ret;
+             }) |
+             std::ranges::to<std::vector>();
   return l;
 }
-consteval Production operator>>=(Symbol head, std::vector<Symbol> body) { return Production{head, std::move(body)}; }
-consteval Production operator>>=(Symbol head, Symbol body) { return Production{head, {body}}; }
+consteval auto operator|(BodyList l, BodyList r) {
+  l.bodies.insert(l.bodies.end(), std::make_move_iterator(r.bodies.begin()), std::make_move_iterator(r.bodies.end()));
+  return l;
+}
+consteval auto operator+(Symbol l, BodyList r) { return BodyList{l} + std::move(r); }
+consteval auto operator|(Symbol l, BodyList r) { return BodyList{l} | std::move(r); }
+
+consteval auto operator>>=(Symbol head, BodyList body) {
+  return std::ranges::to<std::vector>(std::views::transform(body.bodies, [=](auto b) { return Production{head, std::move(b)}; }));
+};
 
 /* https://pcre.org/original/doc/html/pcrepattern.html#SEC4
 There are two different sets of metacharacters: those that are recognized
@@ -159,82 +181,51 @@ character class the only metacharacters are:
 
 consteval auto productionsVector() {
   using enum Symbol;
-  const auto epsilon = std::vector<Symbol>{};
-  return std::vector<Production>{
+  const auto epsilon = BodyList::epsilon();
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wparentheses"
+  return std::ranges::to<std::vector>(std::views::join(std::vector<std::vector<Production>>{
       A_Reject >>= A_Reject,
       Start >>= Alt + T_Eot,
       Alt >>= A_Mark + Cat + Cats + A_Alts,
-      Cats >>= T_Bar + Cat + Cats,
-      Cats >>= epsilon,
+      Cats >>= T_Bar + Cat + Cats | epsilon,
       Cat >>= A_Mark + Unt + Amt + Reps + A_Cats,
-      Reps >>= Unt + Amt + Reps,
-      Reps >>= epsilon,
+      Reps >>= Unt + Amt + Reps | epsilon,
+
       Unt >>= A_Lit + Reg,
       Unt >>= T_Esc + A_Lit + Any,
-
       Unt >>= T_LSquare + A_Class + Class + T_RSquare,
-      Class >>= CPos,
-      Class >>= T_Carat + A_CNegate + CNeg,
-      CPos >>= A_CLit + CNoCarat + CPostChar,
-      CNeg >>= A_CLit + CAny + CPostChar,
-      CPos >>= A_CLit + T_RSquare + CPostChar,
-      CNeg >>= A_CLit + T_RSquare + CPostChar,
-      CPostChar >>= A_CLit + CNoHyphen + CPostChar,
-      CPostChar >>= epsilon,
-      CPostChar >>= T_Hyphen + CPostHpyen,
-      CPostHpyen >>= A_CRange + CAny + CPostRange,
-      CPostHpyen >>= A_CHyphen,
-      CPostRange >>= A_CLit + CAny + CPostChar,
-      CPostRange >>= epsilon,
-
-      CPos >>= CEsc,
-      CNeg >>= CEsc,
-      CPostChar >>= CEsc,
-      CPostHpyen >>= T_Esc + A_CRange + Any + CPostRange,
-      CEsc >>= T_Esc + A_CLit + Any + CPostChar,
-
       Unt >>= T_LPar + A_Capture + Alt + A_Group + T_RPar,
-      Amt >>= A_Rep + T_Rep,
-      Amt >>= A_Rep + T_Question,
-      Amt >>= A_NoRep,
+
+      Amt >>= A_Rep + Rep | A_NoRep,
 
       // Character classes
 
-      Reg >>= T_Reg,
-      Reg >>= T_RSquare,
-      Reg >>= T_Dot,
-      Reg >>= T_Hyphen,
-      Reg >>= T_Carat,
-      Reg >>= T_Dollar,
+      Class >>= CPos | T_Carat + A_CNegate + CNeg,
+      CPos >>= A_CLit + (CNoCarat | T_RSquare) + CPostChar | CEsc,
+      CNeg >>= A_CLit + (CAny | T_RSquare) + CPostChar | CEsc,
 
-      Rep >>= T_Rep,
-      Rep >>= T_Question,
+      CPostChar >>= A_CLit + CNoHyphen + CPostChar | CEsc | epsilon,
+      CPostChar >>= T_Hyphen + CPostHyphen,
 
-      Any >>= Reg,
-      Any >>= Rep,
-      Any >>= T_LSquare,
-      Any >>= T_LPar,
-      Any >>= T_RPar,
-      Any >>= T_Esc,
-      Any >>= T_Bar,
+      CPostHyphen >>= A_CRange + CAny + CPostRange | A_CHyphen,
+      CPostHyphen >>= T_Esc + A_CRange + Any + CPostRange,
 
-      CReg >>= T_Reg,
-      CReg >>= T_LSquare,
-      CReg >>= T_LPar,
-      CReg >>= T_RPar,
-      CReg >>= T_Bar,
-      CReg >>= Rep,
-      CReg >>= T_Dollar,
-      CReg >>= T_Dot,
+      CPostRange >>= A_CLit + CAny + CPostChar | epsilon,
 
-      CNoCarat >>= CReg,
-      CNoCarat >>= T_Hyphen,
-      CNoHyphen >>= CReg,
-      CNoHyphen >>= T_Carat,
-      CAny >>= CReg,
-      CAny >>= T_Hyphen,
-      CAny >>= T_Carat,
-  };
+      CEsc >>= T_Esc + A_CLit + Any + CPostChar,
+
+      // Terminal classes
+
+      Reg >>= T_Reg | T_RSquare | T_Dot | T_Hyphen | T_Carat | T_Dollar,
+      Rep >>= T_Rep | T_Question,
+      Any >>= Reg | Rep | T_LSquare | T_LPar | T_RPar | T_Esc | T_Bar,
+      CReg >>= T_Reg | T_LSquare | T_LPar | T_RPar | T_Bar | Rep | T_Dollar | T_Dot,
+      CNoCarat >>= CReg | T_Hyphen,
+      CNoHyphen >>= CReg | T_Carat,
+      CAny >>= CReg | T_Hyphen | T_Carat,
+  }));
+#pragma GCC diagnostic pop
 }
 
 struct CtProduction {
